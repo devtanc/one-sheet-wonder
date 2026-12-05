@@ -66,6 +66,17 @@ def with_preview(name, info):
     png = make_preview(os.path.join(SHEETS, name))
     return dict(info, preview=f"/sheets/{os.path.basename(png)}" if png else None)
 
+class SetupError(Exception): pass
+
+def setup_problem():
+    """Why maps can't be generated yet (no simulator, or attack data missing from d4/), or None when ready."""
+    import kwboard, regen_all
+    try: kwboard.simulator()
+    except FileNotFoundError: return "the attack simulator isn't built"
+    stems = [s for s, _ in regen_all.jobs()]
+    missing = sum(not os.path.exists(os.path.join(ROOT, "d4", s + ".npy")) for s in stems)
+    return f"{missing} of {len(stems)} attack-data files are missing from d4/" if missing else None
+
 def key_lock(key):
     with _key_guard:
         return _key_locks.setdefault(key, threading.Lock())
@@ -77,6 +88,8 @@ def make_sheet(kind, code):
     with key_lock(name):
         if os.path.exists(path) and os.path.exists(meta): return name, with_preview(name, json.load(open(meta)))
         if kind == "map":
+            problem = setup_problem()
+            if problem: raise SetupError(f"Maps can't be generated yet: {problem}. Run ./setup.sh, then try again.")
             import difficulty, render_pdf
             k = difficulty.kit(code, run_games, CACHE)
             render_pdf.render([code], path, hp_scale=k["hp_scale"], dmg_add=k["dmg_add"], potions=k["potions"], content=k["content"])
@@ -137,6 +150,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(404, dict(error="Not found."))
         except C.CodeError as e:
             return self.json(400, dict(error=str(e)))
+        except SetupError as e:
+            return self.json(503, dict(error=str(e)))
         except Exception as e:  # keep the server up; report the failure plainly
             import traceback; traceback.print_exc()
             return self.json(500, dict(error=f"The sheet couldn't be generated: {e}"))
@@ -148,6 +163,8 @@ if __name__ == "__main__":
     a = ap.parse_args(); WORKERS = a.workers
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     print(f"One Sheet Wonder generator on http://{a.host}:{a.port}  (simulation workers: {WORKERS or os.cpu_count()})", flush=True)
+    problem = setup_problem()
+    if problem: print(f"  warning: {problem}; heroes work, but maps need ./setup.sh first", flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
     finally:

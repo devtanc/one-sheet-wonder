@@ -28,23 +28,29 @@ This repository holds everything that makes and balances those sheets:
 
 ## One-time setup (macOS)
 
-1. **Rust** (for the attack simulator):
-   `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` (or `brew install rust`)
-2. **Build the simulator:** `cd cs5rs && cargo build --release && cd ..`
-3. **Python 3.10+ and its packages:** `pip3 install -r requirements.txt` (NumPy, ReportLab, pypdfium2, Pillow)
-   pypdfium2 and Pillow make the sheet previews on the web page. Phones can't show PDFs inside a page, so without it the page falls back to a PDF frame on desktop and an "open the PDF" link on phones.
-4. **Build the attack data** (468 files, about 1.9 GB, a minute or two on all cores):
-   `python3 regen_all.py`
-5. **Check it works:** `python3 tests/smoke_test.py` (renders a hero, the rules and a scenario sheet; no attack data needed), then
-   `python3 scen/parallel.py 0105-a6a3-a450-7 400`, which plays 400 games serially, then in parallel, and confirms the results are identical.
+You need **Python 3.10+** and **Rust** (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, or `brew install rust`). Then:
 
-Steps 1, 2 and 4 are only needed for simulation and for rating maps; printing sheets needs only Python and its packages.
+    ./setup.sh                        # or PYTHON=python3.13 ./setup.sh to choose the interpreter
+    source .venv/bin/activate         # in each new terminal
+
+`setup.sh` is safe to re-run and skips finished work. It:
+
+1. Creates `.venv/` and installs `requirements.txt` (NumPy, ReportLab, pypdfium2, Pillow).
+   pypdfium2 and Pillow make the sheet previews on the web page. Phones can't show PDFs inside a page, so without it the page falls back to a PDF frame on desktop and an "open the PDF" link on phones.
+2. Builds the attack simulator (`cs5rs`, `cargo build --release`).
+3. Builds the attack data with `python3 regen_all.py` (468 files in `d4/`, about 1.9 GB, a minute or two on all cores).
+4. Runs `python3 tests/smoke_test.py`, which renders a hero, the rules and a scenario sheet.
+
+For a deeper check, `python3 scen/parallel.py 0105-a6a3-a450-7 400` plays 400 games serially, then in parallel, and confirms the results are identical.
+
+Hero sheets, the rules and `scen/render_pdf.py` need only Python and its packages. **Generating a map** (web page or `difficulty.py`) rates it by simulation, so it also needs the simulator and the attack data. Without them the web page says so instead of failing.
 
 Run every command from this folder.
 
 ## Web generator
 
     python3 server.py              # then open http://localhost:8000
+    python3 server.py --host 0.0.0.0   # also reachable from a phone on the same Wi-Fi: http://<this computer's IP>:8000
 
 Enter a seed (optional), choose a hero level and a difficulty, then **Generate map** or **Generate hero**. The page shows the printable sheet with buttons to download it or open it to print.
 
