@@ -28,23 +28,29 @@ This repository holds everything that makes and balances those sheets:
 
 ## One-time setup (macOS)
 
-1. **Rust** (for the attack simulator):
-   `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` (or `brew install rust`)
-2. **Build the simulator:** `cd cs5rs && cargo build --release && cd ..`
-3. **Python 3.10+ and its packages:** `pip3 install -r requirements.txt` (NumPy, ReportLab, pypdfium2, Pillow)
-   pypdfium2 and Pillow make the sheet previews on the web page. Phones can't show PDFs inside a page, so without it the page falls back to a PDF frame on desktop and an "open the PDF" link on phones.
-4. **Build the attack data** (468 files, about 1.9 GB, a minute or two on all cores):
-   `python3 regen_all.py`
-5. **Check it works:** `python3 tests/smoke_test.py` (renders a hero, the rules and a scenario sheet; no attack data needed), then
-   `python3 scen/parallel.py 0105-a6a3-a450-7 400`, which plays 400 games serially, then in parallel, and confirms the results are identical.
+You need **Python 3.10+** and **Rust** (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, or `brew install rust`). Then:
 
-Steps 1, 2 and 4 are only needed for simulation and for rating maps; printing sheets needs only Python and its packages.
+    ./setup.sh                        # or PYTHON=python3.13 ./setup.sh to choose the interpreter
+    source .venv/bin/activate         # in each new terminal
+
+`setup.sh` is safe to re-run and skips finished work. It:
+
+1. Creates `.venv/` and installs `requirements.txt` (NumPy, ReportLab, pypdfium2, Pillow).
+   pypdfium2 and Pillow make the sheet previews on the web page. Phones can't show PDFs inside a page, so without it the page falls back to a PDF frame on desktop and an "open the PDF" link on phones.
+2. Builds the attack simulator (`cs5rs`, `cargo build --release`).
+3. Builds the attack data with `python3 regen_all.py` (468 files in `d4/`, about 1.9 GB, a minute or two on all cores).
+4. Runs `python3 tests/smoke_test.py`, which renders a hero, the rules and a scenario sheet.
+
+For a deeper check, `python3 scen/parallel.py 0105-a6a3-a450-7 400` plays 400 games serially, then in parallel, and confirms the results are identical.
+
+Hero sheets, the rules and `scen/render_pdf.py` need only Python and its packages. **Generating a map** (web page or `difficulty.py`) rates it by simulation, so it also needs the simulator and the attack data. Without them the web page says so instead of failing.
 
 Run every command from this folder.
 
 ## Web generator
 
     python3 server.py              # then open http://localhost:8000
+    python3 server.py --host 0.0.0.0   # also reachable from a phone on the same Wi-Fi: http://<this computer's IP>:8000
 
 Enter a seed (optional), choose a hero level and a difficulty, then **Generate map** or **Generate hero**. The page shows the printable sheet with buttons to download it or open it to print.
 
@@ -59,6 +65,8 @@ Enter a seed (optional), choose a hero level and a difficulty, then **Generate m
 How maps are balanced: the first time a seed's map is generated, the server plays 300 simulated games with a level-1 reference hero to rate it, then picks the visible difficulty steps for the chosen tier (see `scen/steps.py`). That takes a few seconds on all cores and is cached, so other tiers of the same seed are instant. Mid and High maps currently use the Low rating, until heroes for those levels are designed.
 
 Every hero is a Warrior for now, the only class whose sheet is designed. Its path at levels 3 and 5 and its effects come from the seed (a d6 per rarity: 1 gives one effect, 2-5 two, 6 three, but only one rarity may keep three).
+
+**Batches:** under the single-sheet buttons, choose how many (1-50) and Maps, Heroes or Both (a map and a hero per seed), then **Generate & download zip**. Every sheet gets a random seed at the hero level and difficulty chosen above. The page shows progress, then downloads one zip of the PDFs plus `codes.txt`, which lists each sheet's code so you can reprint any of them. A batch of maps takes a few seconds per new map. The API is `/api/batch?kind=map|hero|both&count=N&level=&difficulty=` to start, `/api/batch/<id>` for progress and `/api/batch/<id>.zip` for the download. The server keeps each batch for at least an hour and forgets all of them when it restarts.
 
 The page works on phones: the preview is an image (tap it to open the PDF), and the layout stacks into one column on small screens. To use it from your phone, start the server with `--host 0.0.0.0` and open `http://<your Mac's IP>:8000` on the same Wi-Fi.
 
