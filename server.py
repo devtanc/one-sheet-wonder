@@ -103,6 +103,53 @@ def make_sheet(kind, code):
         json.dump(info, open(meta, "w"))
         return name, with_preview(name, info)
 
+# ---- batches: build many sheets with random seeds in a background thread, then serve them as one zip ------------
+BATCH_MAX = 50
+_batches = {}; _batch_guard = threading.Lock()
+
+def start_batch(kind, count, band, difficulty):
+    """Start building `count` sheets ("map", "hero" or "both": a map and a hero per seed). Returns the job id."""
+    import secrets, time
+    if kind in ("map", "both"):
+        problem = setup_problem()
+        if problem: raise SetupError(f"Maps can't be generated yet: {problem}. Run ./setup.sh, then try again.")
+    kinds = ["map", "hero"] if kind == "both" else [kind]
+    codes = [C.build("", band, difficulty)["code"] for _ in range(count)]
+    job = dict(id=secrets.token_hex(6), kind=kind, band=band, difficulty=difficulty, total=count * len(kinds), done=0,
+               files=[], errors=[], finished=False, created=time.time())
+    with _batch_guard:
+        for jid in [j for j, b in _batches.items() if time.time() - b["created"] > 3600]: del _batches[jid]   # forget old jobs
+        _batches[job["id"]] = job
+
+    def work():
+        for code in codes:
+            for k in kinds:
+                try:
+                    name, info = make_sheet(k, code); job["files"].append((name, info))
+                except Exception as e:
+                    import traceback; traceback.print_exc(); job["errors"].append(f"{k} {code}: {e}")
+                job["done"] += 1
+        job["finished"] = True
+    threading.Thread(target=work, daemon=True).start()
+    return job["id"]
+
+def batch_status(job):
+    return dict(id=job["id"], total=job["total"], done=job["done"], built=len(job["files"]), errors=job["errors"][-5:],
+                finished=job["finished"], zip=f"/api/batch/{job['id']}.zip" if job["finished"] and job["files"] else None)
+
+def batch_zip(job):
+    """The batch's PDFs plus codes.txt (one line per sheet). Returns (filename, bytes)."""
+    import io, zipfile
+    buf = io.BytesIO(); lines = []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, info in job["files"]:
+            z.write(os.path.join(SHEETS, name), name)
+            extra = f"{info['difficulty']} map, {info['band']} heroes" if info["kind"] == "map" else f"{info['cls']} level {info['level']}"
+            lines.append(f"{info['code']}  {info['kind']:4}  {extra}")
+        z.writestr("codes.txt", "\n".join(lines) + "\n")
+    what = {"map": "maps", "hero": "heroes", "both": "maps-heroes"}[job["kind"]]
+    return f"one-sheet-wonder-{what}-{job['band']}-{job['difficulty']}-{job['id'][:4]}.zip", buf.getvalue()
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "OneSheetWonder/1.0"
 
@@ -110,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, status, body, ctype, extra=None):
         self.send_response(status); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store" if ctype.startswith("application/json") else "max-age=3600")
+        self.send_header("Cache-Control", "no-store" if ctype.startswith(("application/json", "application/zip")) else "max-age=3600")
         for k, v in (extra or {}).items(): self.send_header(k, v)
         self.end_headers(); self.wfile.write(body)
 
@@ -134,6 +181,23 @@ class Handler(BaseHTTPRequestHandler):
                 c = C.build(q.get("seed", ""), q.get("level", "low"), q.get("difficulty", "normal"))
                 name, info = make_sheet(kind, c["code"])
                 return self.json(200, dict(info, pdf=f"/sheets/{name}", random=c["random"]))
+            if u.path == "/api/batch":   # start: ?kind=map|hero|both&count=N&level=&difficulty=
+                kind = q.get("kind", "map")
+                if kind not in ("map", "hero", "both"): return self.json(400, dict(error="Choose maps, heroes or both."))
+                try: count = int(q.get("count", "5"))
+                except ValueError: count = 0
+                if not 1 <= count <= BATCH_MAX: return self.json(400, dict(error=f"Batch size must be 1-{BATCH_MAX}."))
+                C.build("", q.get("level", "low"), q.get("difficulty", "normal"))   # validates level and difficulty
+                jid = start_batch(kind, count, q.get("level", "low"), q.get("difficulty", "normal"))
+                return self.json(200, batch_status(_batches[jid]))
+            if u.path.startswith("/api/batch/"):   # /api/batch/<id> for progress, /api/batch/<id>.zip for the download
+                leaf = os.path.basename(u.path); jid = leaf[:-4] if leaf.endswith(".zip") else leaf
+                job = _batches.get(jid)
+                if not job: return self.json(404, dict(error="That batch is gone. Start a new one."))
+                if not leaf.endswith(".zip"): return self.json(200, batch_status(job))
+                if not (job["finished"] and job["files"]): return self.json(409, dict(error="That batch has nothing to download yet."))
+                fname, body = batch_zip(job)
+                return self.send(200, body, "application/zip", {"Content-Disposition": f'attachment; filename="{fname}"'})
             if u.path == "/rules.pdf":
                 path = os.path.join(CACHE, "one-sheet-wonder-rules.pdf")
                 with key_lock("rules"):

@@ -88,6 +88,15 @@ button:focus-visible, .btn:focus-visible, input:focus-visible { outline: 3px sol
 .status { min-height: 26px; margin: 16px 0 0; font-weight: 600; color: var(--ink-2); }
 .status.error { color: var(--red); }
 
+/* ---- batch -------------------------------------------------------------------------------------------- */
+.batch { margin-top: 26px; padding-top: 20px; border-top: 1.5px solid var(--ink); }
+.batch h2 { font-family: var(--display); font-weight: 400; font-size: 22px; margin: 0 0 4px; }
+.batch-row { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: end; }
+input[type="number"] { width: 100%; font-family: var(--display); font-size: 20px; color: var(--ink); padding: 9px 10px; min-height: 48px;
+  border: 2px solid var(--ink); border-radius: 8px; background: var(--paper); }
+input[type="number"][aria-invalid="true"] { border-color: var(--red); background: var(--red-bg); }
+.batch progress { display: block; width: 100%; height: 12px; margin-top: 14px; accent-color: var(--violet); }
+
 /* ---- the sheet column ----------------------------------------------------------------------------------- */
 .sheet { position: sticky; top: 24px; }
 .page { aspect-ratio: 11 / 8.5; width: 100%; background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; overflow: hidden; position: relative; }
@@ -165,6 +174,28 @@ button:focus-visible, .btn:focus-visible, input:focus-visible { outline: 3px sol
         <button type="submit" data-kind="hero" id="go-hero" class="secondary">Generate hero</button>
       </div>
       <p class="status" id="status" role="status"></p>
+    </form>
+
+    <form id="batch" class="batch" novalidate>
+      <h2>Batch</h2>
+      <p class="hint" style="margin:0 0 14px">Random seeds at the hero level and difficulty above, downloaded as one zip.</p>
+      <div class="batch-row">
+        <div>
+          <label for="batch-count">How many</label>
+          <input id="batch-count" type="number" inputmode="numeric" min="1" max="50" value="5">
+        </div>
+        <fieldset style="border:0;padding:0;margin:0;min-width:0">
+          <legend class="field-label">Sheets</legend>
+          <div class="seg-group">
+            <input type="radio" name="batch-kind" id="bk-map" value="map" checked><label for="bk-map">Maps</label>
+            <input type="radio" name="batch-kind" id="bk-hero" value="hero"><label for="bk-hero">Heroes</label>
+            <input type="radio" name="batch-kind" id="bk-both" value="both"><label for="bk-both">Both</label>
+          </div>
+        </fieldset>
+      </div>
+      <button type="submit" id="go-batch" class="secondary" style="width:100%;margin-top:16px">Generate &amp; download zip</button>
+      <progress id="batch-progress" max="1" value="0" hidden></progress>
+      <p class="status" id="batch-status" role="status"></p>
     </form>
   </section>
 
@@ -330,6 +361,44 @@ button:focus-visible, .btn:focus-visible, input:focus-visible { outline: 3px sol
   $("code").addEventListener("click", () => { if (shownCode && !tumble) copyCode(shownCode); });
   $("code").addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && shownCode && !tumble) { e.preventDefault(); copyCode(shownCode); }
+  });
+
+  // ---- batches: start a job, poll its progress, then download the zip ----
+  function batchStatus(text, isError) { $("batch-status").textContent = text; $("batch-status").classList.toggle("error", !!isError); }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function getJSON(url) {
+    const res = await fetch(url); const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "The batch couldn't be generated.");
+    return data;
+  }
+  $("batch").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const count = parseInt($("batch-count").value, 10), kind = pick("batch-kind");
+    const bad = !(count >= 1 && count <= 50);
+    $("batch-count").setAttribute("aria-invalid", bad ? "true" : "false");
+    if (bad) { batchStatus("Choose 1 to 50 sheets.", true); $("batch-count").focus(); return; }
+    const btn = $("go-batch"), bar = $("batch-progress"), label = btn.textContent;
+    btn.disabled = true; btn.textContent = "Building…"; bar.hidden = false; bar.value = 0;
+    const noun = { map: "maps", hero: "heroes", both: "sheets" }[kind];
+    batchStatus(kind === "hero" ? "Building heroes…" : "Building maps and rating each with simulated games…");
+    try {
+      let job = await getJSON(`/api/batch?${new URLSearchParams({ kind, count, level: pick("level"), difficulty: pick("difficulty") })}`);
+      while (!job.finished) {
+        bar.max = job.total; bar.value = job.done;
+        batchStatus(`Built ${job.done} of ${job.total} ${noun}…`);
+        await sleep(kind === "hero" ? 400 : 1000);
+        job = await getJSON(`/api/batch/${job.id}`);
+      }
+      bar.max = job.total; bar.value = job.total;
+      if (!job.zip) throw new Error(`None of the ${noun} could be built: ${job.errors[0] || "unknown error"}`);
+      const a = document.createElement("a"); a.href = job.zip; a.download = ""; document.body.append(a); a.click(); a.remove();
+      const failed = job.total - job.built;
+      batchStatus(`Downloaded ${job.built} ${noun}.` + (failed ? ` ${failed} failed: ${job.errors[0]}` : ""), failed > 0);
+    } catch (e) {
+      batchStatus(e.message, true);
+    } finally {
+      btn.disabled = false; btn.textContent = label;
+    }
   });
 
   renderCode();

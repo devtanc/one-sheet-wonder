@@ -66,6 +66,8 @@ How maps are balanced: the first time a seed's map is generated, the server play
 
 Every hero is a Warrior for now, the only class whose sheet is designed. Its path at levels 3 and 5 and its effects come from the seed (a d6 per rarity: 1 gives one effect, 2-5 two, 6 three, but only one rarity may keep three).
 
+**Batches:** under the single-sheet buttons, choose how many (1-50) and Maps, Heroes or Both (a map and a hero per seed), then **Generate & download zip**. Every sheet gets a random seed at the hero level and difficulty chosen above. The page shows progress, then downloads one zip of the PDFs plus `codes.txt`, which lists each sheet's code so you can reprint any of them. A batch of maps takes a few seconds per new map. The API is `/api/batch?kind=map|hero|both&count=N&level=&difficulty=` to start, `/api/batch/<id>` for progress and `/api/batch/<id>.zip` for the download. The server keeps each batch for at least an hour and forgets all of them when it restarts.
+
 The page works on phones: the preview is an image (tap it to open the PDF), and the layout stacks into one column on small screens. To use it from your phone, start the server with `--host 0.0.0.0` and open `http://<your Mac's IP>:8000` on the same Wi-Fi.
 
 Sheets and ratings are cached in `cache/`; delete it to start fresh. Options: `--port 8080`, `--host 0.0.0.0` (to reach it from other devices on your network), `--workers 6` (simulation processes; default all cores).
